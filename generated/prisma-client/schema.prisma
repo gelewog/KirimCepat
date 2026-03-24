@@ -1,0 +1,870 @@
+// Prisma Schema for Kirim Cepat - Counter Pengantar Barang
+// Using MySQL for development and production
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma-client"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// MODELS
+// ============================================
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  password  String
+  role      String   @default("COURIER") // ENUM: COURIER, ADMIN, SUPER_ADMIN, BUSINESS
+  status    String   @default("ACTIVE") // ENUM: ACTIVE, SUSPENDED
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  courier           Courier?
+  deliveryLogs      DeliveryLog[]
+  auditLogs         AuditLog[]
+  pushNotifications PushNotification[]
+  reportedIssues    DeliveryIssue[]    @relation("ReporterRelation")
+  resolvedIssues    DeliveryIssue[]    @relation("ResolverRelation")
+  adminProfile      AdminProfile?
+  backupHistories   BackupHistory[]
+
+  @@index([role])
+  @@index([status])
+  @@index([email])
+  @@map("users")
+}
+
+model Courier {
+  id           Int      @id @default(autoincrement())
+  userId       Int      @unique @map("user_id")
+  phone        String
+  vehicleType  String   @default("MOTOR") @map("vehicle_type") // ENUM: MOTOR, MOBIL, PICKUP
+  licensePlate String?  @map("license_plate") // Vehicle license plate
+  brand        String?  @map("brand") // Vehicle brand
+  year         Int?     @default(2020) @map("year") // Vehicle year
+  color        String?  @default("Hitam") @map("color") // Vehicle color
+  simNumber    String?  @map("sim_number") // No. SIM
+  isVerified   Boolean  @default(false) @map("is_verified")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries    Delivery[]
+  locations     CourierLocation[]
+  earnings      Earning[]
+  achievements  CourierAchievement[]
+  ratings       CourierRating[]
+  settings      CourierSettings?
+  profile       CourierProfile?
+  conversations Conversation[]
+
+  @@index([isVerified])
+  @@index([userId])
+  @@map("couriers")
+}
+
+model Delivery {
+  id                  Int       @id @default(autoincrement())
+  trackingCode        String    @unique @map("tracking_code")
+  senderName          String    @default("") @map("sender_name")
+  senderPhone         String    @default("") @map("sender_phone")
+  senderEmail         String?   @map("sender_email")
+  senderAddress       String?   @map("sender_address")
+  senderId            Int?      @map("sender_id") // Relasi ke customer (pengirim)
+  receiverName        String    @default("") @map("receiver_name")
+  receiverPhone       String    @default("") @map("receiver_phone")
+  receiverId          Int?      @map("receiver_id") // Relasi ke customer (penerima)
+  destinationAddress  String    @default("") @map("destination_address")
+  destinationCity     String?   @map("destination_city")
+  destinationProvince String?   @map("destination_province")
+  itemType            String?   @map("item_type") // Keep for backward compatibility
+  itemTypeId          Int?      @map("item_type_id") // Relation to ItemType
+  weight              Float     @default(1.0)
+  totalCost           Float?    @default(0) @map("total_cost") // Total biaya pengiriman
+  status              String    @default("MENUNGGU") // ENUM: DeliveryStatus
+  courierId           Int?      @map("courier_id")
+  customerId          Int?      @map("customer_id") // RELASI KE CUSTOMER (pembeli/pengirim)
+  estimatedDeliveryAt DateTime? @map("estimated_delivery_at")
+  distance            Float?    @default(0) // Jarak dalam km
+
+  // Koordinat GPS untuk tracking rute
+  senderLatitude    Float? @map("sender_latitude")
+  senderLongitude   Float? @map("sender_longitude")
+  receiverLatitude  Float? @map("receiver_latitude")
+  receiverLongitude Float? @map("receiver_longitude")
+  currentLatitude   Float? @map("current_latitude")
+  currentLongitude  Float? @map("current_longitude")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  courier         Courier?         @relation(fields: [courierId], references: [id])
+  itemTypeObj     ItemType?        @relation(fields: [itemTypeId], references: [id])
+  customer        Customer?        @relation(fields: [customerId], references: [id])
+  sender          Customer?        @relation("SenderRelation", fields: [senderId], references: [id])
+  receiver        Customer?        @relation("ReceiverRelation", fields: [receiverId], references: [id])
+  logs            DeliveryLog[]
+  proofOfDelivery ProofOfDelivery?
+  earning         Earning?
+  rating          CourierRating?
+  issues          DeliveryIssue[]
+
+  @@index([status])
+  @@index([courierId, status])
+  @@index([createdAt])
+  @@index([trackingCode])
+  @@index([itemTypeId])
+  @@index([customerId])
+  @@index([senderId])
+  @@index([receiverId])
+  @@map("deliveries")
+}
+
+model DeliveryLog {
+  id         Int      @id @default(autoincrement())
+  deliveryId Int      @map("delivery_id")
+  status     String // ENUM: DeliveryStatus
+  note       String?
+  createdBy  Int      @map("created_by")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  creator  User     @relation(fields: [createdBy], references: [id])
+
+  @@index([deliveryId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("delivery_logs")
+}
+
+model ProofOfDelivery {
+  id         Int      @id @default(autoincrement())
+  deliveryId Int      @unique @map("delivery_id")
+  imageUrl   String   @map("image_url")
+  createdAt  DateTime @default(now()) @map("uploaded_at")
+
+  // Relations
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+
+  @@map("proof_of_delivery")
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  action    String
+  entity    String
+  entityId  Int?
+  details   String?
+  ipAddress String?  @map("ip_address") // Alamat IP pengguna
+  device    String? // Jenis perangkat (Desktop, Mobile, Tablet)
+  location  String? // Lokasi pengguna
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model PasswordReset {
+  id        Int      @id @default(autoincrement())
+  email     String   @map("email")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([email])
+  @@index([token])
+  @@map("password_resets")
+}
+
+model Customer {
+  id                Int      @id @default(autoincrement())
+  name              String
+  phone             String
+  email             String?
+  address           String?  @db.LongText
+  addressDetail     String?  @map("address_detail")
+  city              String?
+  province          String?
+  postalCode        String?  @map("postal_code")
+  notes             String?  @db.LongText
+  tags              String?  @db.LongText // JSON string array for tags
+  alternativePhones String?  @db.LongText // JSON string array
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  deliveries         Delivery[]
+  sentDeliveries     Delivery[] @relation("SenderRelation")
+  receivedDeliveries Delivery[] @relation("ReceiverRelation")
+
+  @@index([name])
+  @@index([phone])
+  @@index([email])
+  @@index([isActive])
+  @@map("customers")
+}
+
+model ItemType {
+  id                      Int      @id @default(autoincrement())
+  name                    String   @unique
+  description             String?
+  category                String   @default("Lainnya")
+  basePrice               Float    @default(15000)
+  weightMultiplier        Float    @default(1.0)
+  isFragile               Boolean  @default(false)
+  requiresSpecialHandling Boolean  @default(false)
+  allowedVehicles         String   @default("motor,mobil,pickup")
+  minWeight               Float    @default(0)
+  maxWeight               Float    @default(50)
+  handlingInstructions    String?
+  sampleImage             String?
+  isActive                Boolean  @default(true)
+  usageCount              Int      @default(0)
+  isPublic                Boolean  @default(false)
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  deliveries Delivery[]
+
+  @@map("item_types")
+}
+
+model SystemConfig {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique
+  value     String
+  category  String   @default("general")
+  isPublic  Boolean  @default(false) @map("is_public")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([category])
+  @@map("system_configs")
+}
+
+// GPS Tracking - Location data for couriers
+model CourierLocation {
+  id        Int      @id @default(autoincrement())
+  courierId Int      @map("courier_id")
+  latitude  Float
+  longitude Float
+  accuracy  Float? // GPS accuracy in meters
+  speed     Float? // Speed in km/h
+  heading   Float? // Compass heading
+  battery   Int? // Battery percentage
+  isOnline  Boolean  @default(true) @map("is_online")
+  timestamp DateTime @default(now())
+
+  // Relations
+  courier Courier @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  @@index([courierId])
+  @@index([timestamp])
+  @@map("courier_locations")
+}
+
+// ============================================
+// PHASE 3 - NEW MODELS
+// ============================================
+
+// Earnings - Track courier earnings per delivery
+model Earning {
+  id          Int       @id @default(autoincrement())
+  courierId   Int       @map("courier_id")
+  deliveryId  Int       @unique @map("delivery_id")
+  amount      Float // Amount earned in IDR
+  baseFee     Float     @default(0) @map("base_fee")
+  distanceFee Float     @default(0) @map("distance_fee")
+  bonus       Float     @default(0)
+  period      String    @default("DAILY") // DAILY, WEEKLY, MONTHLY
+  paidAt      DateTime? @map("paid_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  courier  Courier  @relation(fields: [courierId], references: [id], onDelete: Cascade)
+  delivery Delivery @relation(fields: [deliveryId], references: [id])
+
+  @@index([courierId])
+  @@index([period])
+  @@index([courierId, period])
+  @@map("earnings")
+}
+
+// Courier Achievement - Track courier achievements and progress
+model CourierAchievement {
+  id              Int       @id @default(autoincrement())
+  courierId       Int       @map("courier_id")
+  achievementType String    @map("achievement_type") // FIRST_DELIVERY, SPEED_DEMON, TOP_COURIER, etc.
+  title           String
+  description     String?
+  target          Int       @default(1) // Target count to complete
+  progress        Int       @default(0)
+  isCompleted     Boolean   @default(false) @map("is_completed")
+  completedAt     DateTime? @map("completed_at")
+  reward          Float? // Bonus reward amount
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  courier Courier @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  @@unique([courierId, achievementType])
+  @@index([courierId])
+  @@index([isCompleted])
+  @@map("courier_achievements")
+}
+
+// Courier Rating - Customer ratings for couriers
+model CourierRating {
+  id         Int      @id @default(autoincrement())
+  deliveryId Int      @unique @map("delivery_id")
+  courierId  Int      @map("courier_id")
+  rating     Int // 1-5 stars
+  note       String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  courier  Courier  @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  @@index([courierId])
+  @@index([courierId, rating])
+  @@map("courier_ratings")
+}
+
+// Push Notification - Store push notifications
+model PushNotification {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  title     String
+  body      String
+  data      String? // JSON string for additional data
+  type      String   @default("GENERAL") // JOB, SYSTEM, PROMO, GENERAL
+  role      String?  @map("role") // ADMIN, COURIER, BUSINESS - untuk membedakan target notifikasi
+  isRead    Boolean  @default(false) @map("is_read")
+  isDeleted Boolean  @default(false) @map("is_deleted")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@index([role])
+  @@map("push_notifications")
+}
+
+// Delivery Issue - Track delivery problems/issues
+model DeliveryIssue {
+  id          Int       @id @default(autoincrement())
+  deliveryId  Int       @map("delivery_id")
+  reporterId  Int       @map("reporter_id") // Who reported (courier or admin)
+  issueType   String    @map("issue_type") // ADDRESS_WRONG, RECIPIENT_NOT_FOUND, DAMAGED, etc.
+  description String
+  evidenceUrl String?   @map("evidence_url")
+  severity    String?   @map("severity") // LOW, MEDIUM, HIGH, CRITICAL
+  priority    String?   @map("priority") // normal, urgent
+  status      String    @default("OPEN") // OPEN, IN_PROGRESS, RESOLVED, REJECTED
+  resolvedBy  Int?      @map("resolved_by")
+  resolution  String?
+  resolvedAt  DateTime? @map("resolved_at")
+
+  // Kolom tambahan untuk incident report
+  additionalNotes String?   @map("additional_notes") @db.LongText
+  estimatedDelay  Int?      @map("estimated_delay") // dalam menit
+  reportedAt      DateTime? @map("reported_at")
+  locationLat     Float?    @map("location_lat")
+  locationLng     Float?    @map("location_lng")
+  attachments     String?   @map("attachments") @db.LongText // JSON array of attachment URLs
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  reporter User     @relation("ReporterRelation", fields: [reporterId], references: [id])
+  resolver User?    @relation("ResolverRelation", fields: [resolvedBy], references: [id])
+
+  @@index([deliveryId])
+  @@index([status])
+  @@index([issueType])
+  @@index([reporterId])
+  @@index([resolvedBy])
+  @@map("delivery_issues")
+}
+
+// Courier Settings - Individual courier preferences (migrated from SystemConfig)
+model CourierSettings {
+  id            Int      @id @default(autoincrement())
+  courierId     Int      @unique @map("courier_id")
+  notifications Boolean  @default(true)
+  language      String   @default("id")
+  darkMode      Boolean  @default(false)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  // Relation
+  courier Courier @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  @@map("courier_settings")
+}
+
+// Courier Profile - Extended profile information for couriers
+model CourierProfile {
+  id        Int @id @default(autoincrement())
+  courierId Int @unique @map("courier_id")
+
+  // Foto Profil
+  profilePhoto String? @map("profile_photo") // URL foto profil
+  coverPhoto   String? @map("cover_photo") // URL foto cover
+
+  // Data Pribadi
+  dateOfBirth DateTime? @map("date_of_birth") // Tanggal lahir
+  gender      String? // Laki-laki, Perempuan
+  address     String? // Alamat lengkap
+  city        String? // Kota
+  province    String? // Provinsi
+  postalCode  String?   @map("postal_code") // Kode pos
+
+  // Data Bank
+  bankName      String? @map("bank_name") // Nama bank
+  accountNumber String? @map("account_number") // Nomor rekening
+  accountName   String? @map("account_name") // Nama pemilik rekening
+
+  // Dokumen
+  idCardNumber String? @map("id_card_number") // Nomor KTP
+  idCardPhoto  String? @map("id_card_photo") // Foto KTP
+  simPhoto     String? @map("sim_photo") // Foto SIM
+  vehiclePhoto String? @map("vehicle_photo") // Foto kendaraan
+
+  // Metadata
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relasi
+  courier Courier @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  @@map("courier_profiles")
+}
+
+// Admin Profile - Extended profile information for admins
+model AdminProfile {
+  id     Int @id @default(autoincrement())
+  userId Int @unique @map("user_id")
+
+  // Foto Profil
+  profilePhoto String? @map("profile_photo") // URL foto profil
+  coverPhoto   String? @map("cover_photo") // URL foto cover
+
+  // Data Pribadi
+  dateOfBirth DateTime? @map("date_of_birth") // Tanggal lahir
+  gender      String? // Laki-laki, Perempuan
+  phone       String? // Nomor telepon
+  address     String? // Alamat lengkap
+  city        String? // Kota
+  province    String? // Provinsi
+  postalCode  String?   @map("postal_code") // Kode pos
+
+  // Informasi Admin
+  department String? // Departemen
+  position   String? // Jabatan
+
+  // Metadata
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relasi
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("admin_profiles")
+}
+
+// Sidebar Badge - Track last read timestamp for admin sidebar menus
+model SidebarBadge {
+  id         Int      @id @default(autoincrement())
+  menu       String // deliveries, customers, couriers, issues, dll.
+  userId     Int      @map("user_id") // Track per admin user
+  lastReadAt DateTime @default(now()) @map("last_read_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@unique([menu, userId])
+  @@index([userId])
+  @@index([menu])
+  @@map("sidebar_badges")
+}
+
+// ============================================
+// ADMIN MISSING PAGES MODELS
+// ============================================
+
+// Backup History - Track all backup operations
+model BackupHistory {
+  id          Int      @id @default(autoincrement())
+  filename    String
+  fileSize    Int?     @map("file_size")
+  recordCount Int?     @map("record_count")
+  type        String   @default("FULL") // FULL, PARTIAL
+  status      String   @default("SUCCESS") // SUCCESS, FAILED, PENDING
+  createdBy   Int      @map("created_by")
+  note        String?  @db.LongText
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  creator User @relation(fields: [createdBy], references: [id])
+
+  @@index([createdAt])
+  @@index([createdBy])
+  @@index([status])
+  @@map("backup_histories")
+}
+
+// ============================================
+// CHAT SYSTEM MODELS
+// ============================================
+
+// Conversation - Chat thread between courier and admin/customer
+model Conversation {
+  id              Int       @id @default(autoincrement())
+  courierId       Int       @map("courier_id")
+  participantId   Int       @map("participant_id")
+  participantType String    @map("participant_type") // ADMIN, CUSTOMER
+  lastMessage     String?   @map("last_message")
+  lastMessageAt   DateTime? @map("last_message_at")
+  unreadCount     Int       @default(0) @map("unread_count")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  courier  Courier   @relation(fields: [courierId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@unique([courierId, participantId, participantType])
+  @@index([courierId])
+  @@index([updatedAt])
+  @@map("conversations")
+}
+
+// Message - Individual chat message
+model Message {
+  id             Int      @id @default(autoincrement())
+  conversationId Int      @map("conversation_id")
+  senderId       Int      @map("sender_id")
+  senderType     String   @map("sender_type") // COURIER, ADMIN, CUSTOMER
+  content        String   @db.LongText
+  isRead         Boolean  @default(false) @map("is_read")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([senderId])
+  @@index([createdAt])
+  @@map("messages")
+}
+
+// ============================================
+// BLOG SYSTEM MODELS
+// ============================================
+
+// Blog Author - Authors of blog posts
+model BlogAuthor {
+  id         Int       @id @default(autoincrement())
+  userId     Int?      @unique @map("user_id") // Optional link to User (if author is also a user)
+  name       String
+  role       String?
+  avatar     String?
+  bio        String?   @db.LongText
+  email      String?
+  social     String?   @map("social") // JSON: {twitter, linkedin, github, website}
+  expertise  String?   @map("expertise") // JSON array
+  followers  Int       @default(0)
+  following  Int       @default(0)
+  postsCount Int       @default(0) @map("posts_count")
+  joinedDate DateTime? @map("joined_date")
+  isActive   Boolean   @default(true) @map("is_active")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  posts BlogPost[]
+
+  @@index([userId])
+  @@index([isActive])
+  @@map("blog_authors")
+}
+
+// Blog Post - Main blog articles
+model BlogPost {
+  id            Int     @id @default(autoincrement())
+  authorId      Int     @map("author_id")
+  title         String
+  slug          String  @unique
+  excerpt       String? @db.LongText
+  content       String  @db.LongText
+  coverImage    String? @map("cover_image")
+  coverImageAlt String? @map("cover_image_alt")
+  categoryId    Int?    @map("category_id")
+
+  // Status & Flags
+  status      String  @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
+  isFeatured  Boolean @default(false) @map("is_featured")
+  isTrending  Boolean @default(false) @map("is_trending")
+  isPopular   Boolean @default(false) @map("is_popular")
+  isSponsored Boolean @default(false) @map("is_sponsored")
+
+  // Reading & SEO
+  readTime  Int    @default(5) @map("read_time") // in minutes
+  wordCount Int    @default(0) @map("word_count")
+  language  String @default("Indonesia")
+
+  // Additional Info
+  difficulty     String? @map("difficulty") // Pemula, Menengah, Lanjutan
+  estimatedValue String? @map("estimated_value") // Premium, Free, etc.
+  license        String?
+
+  // Metadata
+  views         Int @default(0)
+  likes         Int @default(0)
+  commentsCount Int @default(0) @map("comments_count")
+  shares        Int @default(0)
+
+  // Series
+  seriesId    String? @map("series_id")
+  seriesPart  Int?    @map("series_part")
+  seriesTotal Int?    @map("series_total")
+
+  // Timestamps
+  publishedAt DateTime? @map("published_at")
+  lastUpdated DateTime? @map("last_updated")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  // SEO
+  seoTitle       String? @map("seo_title")
+  seoDescription String? @map("seo_description")
+  seoKeywords    String? @map("seo_keywords") // JSON array
+
+  // Relations
+  author        BlogAuthor        @relation(fields: [authorId], references: [id])
+  category      BlogCategory?     @relation(fields: [categoryId], references: [id])
+  tags          BlogPostTag[]
+  comments      BlogComment[]
+  likesRelation BlogLike[]
+  bookmarks     BlogBookmark[]
+  references    BlogReference[]
+  relatedPosts  BlogRelatedPost[] @relation("PostRelatedPosts")
+  relatedTo     BlogRelatedPost[] @relation("PostRelatedTo")
+
+  @@index([authorId])
+  @@index([categoryId])
+  @@index([status])
+  @@index([isFeatured])
+  @@index([isTrending])
+  @@index([isPopular])
+  @@index([publishedAt])
+  @@index([slug])
+  @@map("blog_posts")
+}
+
+// Blog Category - Categories for blog posts
+model BlogCategory {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  color       String?  @default("#06b6d4") // cyan-500
+  icon        String?
+  isActive    Boolean  @default(true) @map("is_active")
+  sortOrder   Int      @default(0) @map("sort_order")
+  postsCount  Int      @default(0) @map("posts_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  posts BlogPost[]
+
+  @@index([isActive])
+  @@index([sortOrder])
+  @@map("blog_categories")
+}
+
+// Blog Tag - Tags for blog posts (many-to-many)
+model BlogTag {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  color       String?  @default("#06b6d4")
+  postsCount  Int      @default(0) @map("posts_count")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  posts BlogPostTag[]
+
+  @@index([slug])
+  @@map("blog_tags")
+}
+
+// Blog Post Tag - Junction table for posts and tags
+model BlogPostTag {
+  postId    Int      @map("post_id")
+  tagId     Int      @map("tag_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  post BlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag  BlogTag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([postId, tagId])
+  @@index([tagId])
+  @@map("blog_post_tags")
+}
+
+// Blog Comment - Comments on blog posts
+model BlogComment {
+  id           Int     @id @default(autoincrement())
+  postId       Int     @map("post_id")
+  parentId     Int?    @map("parent_id") // For nested replies
+  authorName   String  @map("author_name")
+  authorEmail  String? @map("author_email")
+  authorAvatar String? @map("author_avatar")
+  authorRole   String? @map("author_role")
+  content      String  @db.LongText
+
+  // Status
+  isVerified Boolean @default(false) @map("is_verified")
+  isPinned   Boolean @default(false) @map("is_pinned")
+  isEdited   Boolean @default(false) @map("is_edited")
+  isDeleted  Boolean @default(false) @map("is_deleted")
+
+  // Counts
+  likesCount    Int @default(0) @map("likes_count")
+  dislikesCount Int @default(0) @map("dislikes_count")
+  repliesCount  Int @default(0) @map("replies_count")
+
+  // Metadata
+  userAgent String? @map("user_agent")
+  ipAddress String? @map("ip_address")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  post          BlogPost          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  parent        BlogComment?      @relation("CommentReplies", fields: [parentId], references: [id])
+  replies       BlogComment[]     @relation("CommentReplies")
+  likesRelation BlogCommentLike[]
+
+  @@index([postId])
+  @@index([parentId])
+  @@index([isVerified])
+  @@index([isPinned])
+  @@index([createdAt])
+  @@map("blog_comments")
+}
+
+// Blog Comment Like - Likes on comments
+model BlogCommentLike {
+  id        Int      @id @default(autoincrement())
+  commentId Int      @map("comment_id")
+  userId    Int?     @map("user_id") // Optional - for logged in users
+  userName  String?  @map("user_name")
+  userEmail String?  @map("user_email")
+  isLike    Boolean  @default(true) @map("is_like") // true = like, false = dislike
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  comment BlogComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@unique([commentId, ipAddress])
+  @@index([commentId])
+  @@map("blog_comment_likes")
+}
+
+// Blog Like - Likes on blog posts
+model BlogLike {
+  id        Int      @id @default(autoincrement())
+  postId    Int      @map("post_id")
+  userId    Int?     @map("user_id") // Optional - for logged in users
+  userName  String?  @map("user_name")
+  userEmail String?  @map("user_email")
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  post BlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@unique([postId, ipAddress])
+  @@index([postId])
+  @@map("blog_likes")
+}
+
+// Blog Bookmark - Saved/bookmarked posts
+model BlogBookmark {
+  id        Int      @id @default(autoincrement())
+  postId    Int      @map("post_id")
+  userId    Int?     @map("user_id") // Optional - for logged in users
+  userName  String?  @map("user_name")
+  userEmail String?  @map("user_email")
+  ipAddress String?  @map("ip_address")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  post BlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+  @@unique([postId, ipAddress])
+  @@index([postId])
+  @@index([userId])
+  @@map("blog_bookmarks")
+}
+
+// Blog Reference - References/sources for blog posts
+model BlogReference {
+  id          Int      @id @default(autoincrement())
+  postId      Int      @map("post_id")
+  title       String
+  url         String
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  post BlogPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+  @@map("blog_references")
+}
+
+// Blog Related Post - Related posts association
+model BlogRelatedPost {
+  id        Int      @id @default(autoincrement())
+  postId    Int      @map("post_id") // The post that has related posts
+  relatedId Int      @map("related_id") // The related post
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  post    BlogPost @relation("PostRelatedPosts", fields: [postId], references: [id], onDelete: Cascade)
+  related BlogPost @relation("PostRelatedTo", fields: [relatedId], references: [id])
+
+  @@unique([postId, relatedId])
+  @@index([postId])
+  @@index([relatedId])
+  @@map("blog_related_posts")
+}
